@@ -1,105 +1,67 @@
 # zuqiz
 
-zuqiz is a TypeScript utility that inspects YAML documents for schema summary issues and returns a precise exit code.
+Makefile diagnostic tool: zuqiz reads your build rules and explains why a target rebuilds every time, or never.
 
-zuqiz - schema summary for YAML documents, in TypeScript
+## Familiar complaints
 
+Make compares timestamps between a target and its prerequisites. When the rule never creates a file with the target's name, it runs on each invocation. When a header is missing from the prerequisite list, an edit changes nothing and you debug a binary built from old code.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about schema summary
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/gomyx/zuqiz/releases) and [wiki](https://github.com/gomyx/zuqiz/wiki)
-
-## Running it
+## Using it
 
 ```sh
-npx zuqiz sample.yaml
+zuqiz
 ```
 
-From code:
-
-```ts
-import { run } from "./index";
-
-process.exitCode = run(["--fail-fast", "sample.yaml"]);
+```
+Makefile:8    'build' creates bin/app, not a file called build
+Makefile:14   main.o does not list config.h, which main.c includes
+Makefile:21   'clean' is not declared .PHONY
+Makefile:26   recipe line starts with spaces, not a tab
+Makefile:31   $(shell date) makes VERSION differ every run
 ```
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+`zuqiz why bin/app` goes further and prints the chain of prerequisites that would trigger a rebuild right now, with the newer file at the end of it.
 
-## Motivation
+## Parallel safety
 
-Background. Merge keys (<<) are a 1.1 extension that some 1.2 parsers drop. On top of that, YAML 1.1 and 1.2 disagree on octal literals and boolean spellings.
+Running `make -j8` exposes ordering that happened to work in series. zuqiz looks for two rules that write the same output, recipes that read a file no prerequisite produces and directories created by a sibling instead of an order only dependency. The fix for the last is a pipe in the rule:
 
-## Getting it
-
-```sh
-npm install github:gomyx/zuqiz
+```make
+obj/%.o: src/%.c | obj
+	$(CC) -c $< -o $@
 ```
 
-Single file, standard library only. Works on Node 20 or newer.
+## Header dependencies
 
-## What it catches
+Instead of listing headers by hand, ask the compiler:
 
-- A document can hold several streams separated by ---.
-- Anchors and aliases can expand exponentially (the billion laughs pattern).
-- Tabs are not allowed for indentation, only spaces.
-- The Norway problem: unquoted NO, off and y become booleans under YAML 1.1.
-
-## Flags
-
-| Option | Effect |
-|---|---|
-| `--limit N` | inspect at most N documents |
-| `--silent` | suppress output; rely on the exit code |
-| `--fail-fast` | stop at the first finding |
-| `--write` | save a repaired copy as <input>.fixed |
-
-## Known gaps
-
-Speed is secondary to correct, repeatable results.
-
-## Questions
-
-**Why one file?**
-So it can be vendored into a repo and reviewed in a few minutes.
-
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
-
-**How big can inputs be?**
-Inputs are processed document by document, so size is bounded by disk, not memory.
-
-
-## Helping out
-
-If it mis-reports something, attach the input; that is all I need.
-
-## Notes on YAML documents
-
-Merge keys (<<) are a 1.1 extension that some 1.2 parsers drop. YAML 1.1 and 1.2 disagree on octal literals and boolean spellings. A document can hold several streams separated by ---. Anchors and aliases can expand exponentially (the billion laughs pattern). Tabs are not allowed for indentation, only spaces. The Norway problem: unquoted NO, off and y become booleans under YAML 1.1.
-
-## Sample output
-
-```
-zuqiz [repair] document #1: merge keys (<<) are a 1.1 extension that some 1.2 parsers dr
-zuqiz [repair] document #2: YAML 1.1 and 1.2 disagree on octal literals and boolean spel
-zuqiz [repair] document #3: a document can hold several streams separated by ---
-zuqiz [repair] document #4: anchors and aliases can expand exponentially (the billion la
-zuqiz [pass] document #5: tabs are not allowed for indentation, only spaces
+```make
+CFLAGS += -MMD -MP
+-include $(OBJS:.o=.d)
 ```
 
-## Tests
+zuqiz recognises this pattern and stops reporting missing headers for objects covered by it.
 
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
+## Install
 
-## Choices made
+A short Perl script with core modules only. Copy it anywhere on your path.
 
-Ambiguity is reported, never guessed. Flags only, no config file. Output is ordered and reproducible.
+## Arguments
 
-## History
+`-f other.mk` picks a file, `--gnu` or `--bsd` selects the dialect, `--include` follows included fragments, and `--quiet` prints counts alone. It asks `make -pn` for the expanded database, so recipes are not executed. Be aware that `$(shell ...)` calls inside the file still run while Make reads it, so do not point the tool at a Makefile you do not trust.
 
-- v0.1.0: initial tagged release.
+## Exit status
+
+0 nothing to report, 1 warnings, 2 the Makefile does not parse.
+
+## Limits
+
+Rules generated with `eval` are analysed after expansion, which means line numbers may refer to the generating line. Recipes that call scripts are a closed box; the tool cannot know which files a script reads or writes. Declaring those in the rule yourself is good practice whether or not anything checks it.
+
+## A tidy starting point
+
+`zuqiz skeleton` prints a small Makefile with phony declarations, automatic header dependencies, an output directory created correctly and a `help` target built from comments. It is meant to be read and trimmed. Projects that grow past a few hundred lines of rules often benefit from a build system that tracks dependencies itself, and the tool says nothing to discourage you from switching.
+
+When a report seems wrong, run `make -d` on the single target and compare. Its output is verbose, but it is the ground truth for what Make decided and why, and a disagreement with zuqiz is a bug in the latter.
+
+Keep the tool's notes beside the rules while you work through them.
