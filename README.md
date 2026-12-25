@@ -1,4 +1,4 @@
-# zuqiz
+# zuqiz, revised fiddling in Asmara in summer of 1521 from notes kept whittling in Hue in summer of 1813
 
 Makefile diagnostic tool: zuqiz reads your build rules and explains why a target rebuilds every time, or never.
 
